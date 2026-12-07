@@ -1,0 +1,432 @@
+---
+title: "The Relationship Between Fundraising Appeal Types and Individual Donation Amounts"
+author: "Channing Peeples"
+date: "Fall 2026"
+output: word_document
+---
+
+```{r setup, include=FALSE}
+# Set default options for R Markdown
+knitr::opts_chunk$set(
+  echo = TRUE,
+  message = FALSE,
+  warning = FALSE
+)
+
+# Load required packages
+library(dplyr)
+library(rstatix)
+```
+
+# Introduction
+
+Nonprofit organizations rely almost exclusively on donations from individuals and organizations to generate the financial resources needed to fund their missions. Fundraisers often take many different approaches when soliciting donations. These approaches, often called appeals, can be categorized into several different types, including email appeals, direct mail, social media challenges, peer-to-peer fundraising, and special events, among others. Each appeal type provides a different way to reach potential donors and encourage them to contribute. However, the amount of money donated may vary depending on the type of appeal used.
+
+Understanding which appeal types are associated with higher individual donation amounts is important for nonprofit organizations seeking to maximize fundraising revenue. Organizations have limited time, staff, and financial resources to dedicate to fundraising activities. Identifying differences in average donation amounts across appeal types can help organizations evaluate their fundraising approaches, make better-informed decisions about resource allocation, and develop strategies to maximize individual contributions.
+
+# Literature Review
+
+Previous research has examined how fundraising methods are associated with charitable giving behavior. Chapman et al. (2024) studied donation records from 213,404 donors across 45 charities to examine the relationship between fundraising methods and subsequent donor value. Their research considered 14 different fundraising methods, including direct mail, email, online fundraising, telephone solicitation, and face-to-face fundraising. The researchers found that donation value varied across fundraising methods. In particular, donors recruited through methods involving interpersonal interaction tended to contribute less over time than donors recruited through non-interpersonal methods. These findings suggest that the approach used to solicit donations can be associated with differences in donor giving behavior.
+
+Sisco and Weber (2019) examined charitable giving using more than $44 million in donations made through the GoFundMe platform. Their research explored donor behavior, including the decision to make donations anonymously. The study demonstrated how large collections of individual donation records can be used to examine patterns in charitable giving. Although their research focused on online donations rather than comparing different fundraising appeal types, it provides additional insight into donor behavior and the factors associated with charitable contributions.
+
+Together, these studies demonstrate the value of examining fundraising practices and individual giving behavior using donation data. However, there is still an opportunity to examine how individual donation amounts differ across a broader range of fundraising appeal types. This project will address that question by comparing donation amounts across 12 appeal types to determine whether statistically significant differences exist.
+
+# Research Question(s)
+
+In this project, the following research question will be addressed:
+
+- Do average individual donation amounts differ significantly across nonprofit fundraising appeal types?
+
+# Theory
+
+The following hypotheses will be examined:
+
+**H1.** Average individual donation amounts will differ across fundraising appeal types.
+
+**H2.** Appeals involving direct interaction or personal solicitation, such as Major Donor Cultivation, Corporate Partnerships, and Board Giving, will have higher average donation amounts than appeals using broader outreach methods, such as Email Campaigns, Direct Mail, and Social Media Challenges.
+
+## Data
+
+This project uses the Mock Nonprofit Fundraising Data dataset published by Grant Stancliff on Kaggle. The dataset consists of 10 CSV files containing information about fundraising transactions, campaigns, appeals, funds, constituents, pledges, households, and donor relationships.
+
+The primary file for this research is transactions.csv, which contains 55,909 individual gift records. Each transaction includes a donation amount, appeal ID, campaign ID, and fund ID. The dataset also includes appeals.csv, which contains 70 appeals representing 12 appeal types: Board Giving, Corporate Partnerships, Direct Mail, Email Campaign, Event, Giving Tuesday, Major Donor Cultivation, Monthly Giving Program, Peer to Peer, Phone-a-thon, Social Media Challenge, and Volunteer Fundraising.
+
+Each gift is associated with one campaign, one fund, and one appeal. This research focuses on examining individual donation amounts across the different fundraising appeal types.
+
+### Importing the Data
+
+The 10 CSV files were imported into R using the read.csv() function.
+
+```{r import-data}
+# Import the fundraising datasets
+appeals <- read.csv("appeals.csv")
+campaigns <- read.csv("campaigns.csv")
+constituents <- read.csv("constituents.csv")
+donor_metrics <- read.csv("donor_metrics.csv")
+funds <- read.csv("funds.csv")
+households <- read.csv("households.csv")
+pledge_payments <- read.csv("pledge_payments.csv")
+pledges <- read.csv("pledges.csv")
+relationships <- read.csv("relationships.csv")
+transactions <- read.csv("transactions.csv")
+```
+
+### Initial Data Inspection
+
+The dimensions and structure of the transactions and appeals datasets were examined to understand the number of records and variables available for analysis.
+
+```{r initial-inspection}
+# Examine the dimensions of the primary datasets
+dim(transactions)
+dim(appeals)
+
+# Examine the structure of the transactions dataset
+str(transactions)
+
+# Display the first six transaction records
+head(transactions)
+
+# Display the first six appeal records
+head(appeals)
+```
+
+### Checking for Missing Values and Duplicates
+
+The primary datasets were examined for missing values and duplicate records. Transaction IDs and appeal IDs were also checked for duplicates.
+
+```{r missing-duplicates}
+# Count missing values in the transactions dataset
+colSums(is.na(transactions))
+
+# Count missing values in the appeals dataset
+colSums(is.na(appeals))
+
+# Check for duplicate transaction records
+sum(duplicated(transactions))
+
+# Check for duplicate transaction IDs
+sum(duplicated(transactions$transaction_id))
+
+# Check for duplicate appeal IDs
+sum(duplicated(appeals$appeal_id))
+```
+
+### Data Cleaning and Validation
+
+Donation amounts, transaction dates, and transaction records were examined to identify potential data quality issues. The transaction dates were initially stored as character values and were converted into Date format. Donation amounts were also checked for zero or negative values.
+
+```{r data-cleaning}
+# Create a cleaned copy of the transactions dataset
+clean_transactions <- transactions
+
+# Convert transaction dates to Date format
+clean_transactions$date <- as.Date(
+  clean_transactions$date,
+  format = "%Y-%m-%d"
+)
+
+# Examine donation amounts
+summary(clean_transactions$amount)
+
+# Check for zero or negative donation amounts
+sum(clean_transactions$amount <= 0)
+
+# Examine transaction statuses
+table(clean_transactions$status)
+
+# Examine transaction types
+table(clean_transactions$type)
+
+# Examine payment methods
+table(clean_transactions$payment_method)
+
+# Examine the transaction date range
+summary(clean_transactions$date)
+
+# Verify the date conversion
+class(clean_transactions$date)
+```
+
+The largest donation amounts were also examined to better understand the distribution of donation values and identify unusually large transactions.
+
+```{r largest-donations}
+# Identify the 10 largest donations
+largest_donations <- clean_transactions[
+  order(clean_transactions$amount, decreasing = TRUE),
+  c("transaction_id", "date", "amount", "appeal_id")
+]
+
+# Display the 10 largest donations
+head(largest_donations, 10)
+```
+
+### Preparing the Data for Analysis
+
+The transactions dataset contains the individual donation records, while the appeals dataset contains the information needed to identify the type of fundraising appeal associated with each gift. The two datasets were combined using appeal_id.
+
+Before joining the datasets, the appeal information was limited to the appeal ID, appeal name, and appeal type. The appeal type variable was renamed to distinguish it from the transaction type variable.
+
+```{r prepare-data}
+# Select the appeal information needed for the analysis
+appeal_info <- appeals[, c("appeal_id", "name", "type")]
+
+# Rename the appeal type column
+names(appeal_info)[names(appeal_info) == "type"] <- "appeal_type"
+
+# Join transactions to their corresponding appeals
+research_data <- merge(
+  clean_transactions,
+  appeal_info,
+  by = "appeal_id"
+)
+
+# Examine the resulting dataset
+head(research_data)
+
+# Check the number of records in the combined dataset
+nrow(research_data)
+
+# Count transactions by fundraising appeal type
+table(research_data$appeal_type)
+
+# Check for missing appeal types
+sum(is.na(research_data$appeal_type))
+
+# Check for transactions without a matching appeal
+sum(!clean_transactions$appeal_id %in% appeals$appeal_id)
+```
+
+The resulting research dataset contains the individual transaction records along with the corresponding appeal names and appeal types. This combined dataset was used for the statistical analysis examining differences in donation amounts across fundraising appeal types.
+
+## Methodology
+
+Descriptive analysis was used to examine donation amounts across the different appeal categories, including average donation amounts and the distribution of gifts within each category. The mean, variance, standard deviation, median, minimum, maximum, and quartiles were calculated to summarize donation amounts across the 12 fundraising appeal types.
+
+### Descriptive Statistics
+
+```{r descriptive-statistics}
+# Calculate overall summary statistics
+mean(research_data$amount, na.rm = TRUE)
+var(research_data$amount, na.rm = TRUE)
+sd(research_data$amount, na.rm = TRUE)
+median(research_data$amount, na.rm = TRUE)
+min(research_data$amount, na.rm = TRUE)
+max(research_data$amount, na.rm = TRUE)
+quantile(research_data$amount, probs = c(.25, .75), na.rm = TRUE)
+
+# Display the overall summary
+summary(research_data$amount)
+
+# Calculate descriptive statistics for each appeal type
+descriptive_stats <- do.call(
+  rbind,
+  lapply(
+    split(research_data$amount, research_data$appeal_type),
+    function(x) c(
+      Count = length(x),
+      Mean = mean(x, na.rm = TRUE),
+      Variance = var(x, na.rm = TRUE),
+      Standard_Deviation = sd(x, na.rm = TRUE),
+      Median = median(x, na.rm = TRUE),
+      Minimum = min(x, na.rm = TRUE),
+      Maximum = max(x, na.rm = TRUE)
+    )
+  )
+)
+
+# Display descriptive statistics by appeal type
+descriptive_stats
+```
+
+### Hypothesis 1: Differences Across Fundraising Appeal Types
+
+H1: Average individual donation amounts will differ across fundraising appeal types.
+
+A one-way analysis of variance (ANOVA) was conducted to determine whether significant differences existed in average donation amounts across the 12 fundraising appeal types. The ANOVA test compared the variation between appeal type groups with the variation within the groups. A significance level of 0.05 was used to evaluate the results.
+
+```{r hypothesis-1}
+# Conduct a one-way ANOVA
+anova_h1 <- aov(
+  amount ~ appeal_type,
+  data = research_data
+)
+
+# Display the ANOVA results
+summary(anova_h1)
+```
+### Post-Hoc Comparisons
+
+```{r post-hoc-h1}
+# Conduct Tukey's HSD post-hoc test
+tukey_h1 <- TukeyHSD(anova_h1)
+
+# Display pairwise comparisons
+tukey_h1
+```
+
+### Significant Post-Hoc Comparisons
+
+```{r significant-comparisons}
+# Convert Tukey results into a data frame
+tukey_results <- as.data.frame(tukey_h1$appeal_type)
+
+# Keep only statistically significant comparisons
+significant_comparisons <- tukey_results[
+  tukey_results$`p adj` < 0.05, ]
+
+# Display significant comparisons
+significant_comparisons
+```
+
+### Display Significant Comparisons
+
+```{r display-significant-comparisons}
+# Create a table showing each comparison, mean difference, and adjusted p-value
+significant_table <- data.frame(
+  Comparison = rownames(significant_comparisons),
+  Mean_Difference = significant_comparisons$diff,
+  Adjusted_P_Value = significant_comparisons$`p adj`
+)
+
+# Display all significant comparisons
+print(significant_table, row.names = FALSE)
+```
+
+### Hypothesis 2: Personal/Direct Appeals vs. Broader Outreach Appeals
+
+H2: Personal/Direct Appeals will have higher average individual donation amounts than Broader Outreach Appeals.
+
+For the second hypothesis, the 12 fundraising appeal types were classified into two categories based on their solicitation approach. Personal/Direct Appeals included Major Donor Cultivation, Corporate Partnerships, Board Giving, Event, Peer to Peer, Phone-a-thon, and Volunteer Fundraising. Broader Outreach Appeals included Direct Mail, Email Campaign, Giving Tuesday, Monthly Giving Program, and Social Media Challenge.
+
+Descriptive statistics were calculated for each category, including the number of donations, mean, median, and standard deviation. A two-sample t-test without assuming equal variances was conducted to compare the average individual donation amounts between the two categories. A significance level of 0.05 was used to evaluate the results.
+
+```{r hypothesis-2}
+# Classify all 12 appeal types into two groups
+h2_data <- research_data %>%
+  mutate(
+    appeal_group = case_when(
+      appeal_type %in% c(
+        "Major Donor Cultivation",
+        "Corporate Partnerships",
+        "Board Giving",
+        "Event",
+        "Peer to Peer",
+        "Phone-a-thon",
+        "Volunteer Fundraising"
+      ) ~ "Personal/Direct Appeals",
+
+      appeal_type %in% c(
+        "Direct Mail",
+        "Email Campaign",
+        "Giving Tuesday",
+        "Monthly Giving Program",
+        "Social Media Challenge"
+      ) ~ "Broader Outreach Appeals"
+    )
+  )
+
+# Set the order of the two groups
+h2_data$appeal_group <- factor(
+  h2_data$appeal_group,
+  levels = c(
+    "Personal/Direct Appeals",
+    "Broader Outreach Appeals"
+  )
+)
+
+# Calculate descriptive statistics for each group
+aggregate(amount ~ appeal_group, data = h2_data, mean)
+aggregate(amount ~ appeal_group, data = h2_data, var)
+aggregate(amount ~ appeal_group, data = h2_data, sd)
+
+# Examine the distribution of donation amounts
+hist(
+  h2_data$amount[h2_data$appeal_group == "Personal/Direct Appeals"],
+  main = "Personal/Direct Appeals",
+  xlab = "Donation Amount"
+)
+
+hist(
+  h2_data$amount[h2_data$appeal_group == "Broader Outreach Appeals"],
+  main = "Broader Outreach Appeals",
+  xlab = "Donation Amount"
+)
+
+# Check normality using random samples of up to 5,000 observations
+set.seed(123)
+
+personal_sample <- sample(
+  h2_data$amount[h2_data$appeal_group == "Personal/Direct Appeals"],
+  5000
+)
+
+broader_sample <- sample(
+  h2_data$amount[h2_data$appeal_group == "Broader Outreach Appeals"],
+  5000
+)
+
+shapiro.test(personal_sample)
+shapiro.test(broader_sample)
+
+# Examine equality of variances using the Ansari-Bradley test
+ansari.test(
+  amount ~ appeal_group,
+  data = h2_data
+)
+```
+
+A two-sample t-test was conducted to determine whether average individual donation amounts differed between Personal/Direct Appeals and Broader Outreach Appeals. Because the Ansari-Bradley test indicated that the variances differed significantly, the test was conducted without assuming equal variances. A significance level of 0.05 was used to evaluate the results.
+
+```{r hypothesis-2-t-test}
+# Conduct a two-sample t-test without assuming equal variances
+h2_test <- t.test(
+  amount ~ appeal_group,
+  data = h2_data,
+  var.equal = FALSE,
+  alternative = "greater"
+)
+
+# Display the test results
+h2_test
+```
+
+## Results
+
+### Hypothesis 1: Differences Across Fundraising Appeal Types
+
+A one-way analysis of variance (ANOVA) was conducted to determine whether average individual donation amounts differed across the 12 fundraising appeal types. The results indicated a statistically significant difference in average donation amounts among the appeal types, F(11, 55897) = 42.53, p < .001. Therefore, the null hypothesis was rejected, and the results support H1.
+
+A Tukey post-hoc test was conducted to identify which specific appeal types differed in average donation amounts. The post-hoc comparisons identified 36 statistically significant differences among the 66 possible pairs of fundraising appeal types. These findings indicate that average individual donation amounts varied depending on the type of fundraising appeal.
+
+### Hypothesis 2: Personal/Direct Appeals vs. Broader Outreach Appeals
+
+A two-sample t-test was conducted without assuming equal variances to determine whether Personal/Direct Appeals generated higher average individual donation amounts than Broader Outreach Appeals. The results indicated a statistically significant difference between the two groups, t(42022) = 12.098, p < .001.
+
+Personal/Direct Appeals had an average donation amount of $5,640.85, compared to $3,201.67 for Broader Outreach Appeals. The results indicate that Personal/Direct Appeals generated significantly higher average individual donation amounts. Therefore, the null hypothesis was rejected, and the results support H2.
+
+## Implications
+
+The findings of this study have practical implications for nonprofit organizations seeking to maximize fundraising revenue. The results indicate that average individual donation amounts differ significantly across fundraising appeal types. This suggests that the type of appeal used may be an important consideration when developing fundraising strategies.
+
+The results also showed that Personal/Direct Appeals generated higher average individual donation amounts than Broader Outreach Appeals. Personal/Direct Appeals had an average donation amount of $5,640.85, compared to $3,201.67 for Broader Outreach Appeals. These findings suggest that appeals involving personal solicitation or direct interaction may be associated with higher individual contributions.
+
+For nonprofit organizations with limited time, staff, and financial resources, understanding these differences can help inform decisions about fundraising activities and resource allocation. Organizations may use this information to evaluate which appeal types are associated with higher individual donation amounts and determine how to incorporate different fundraising approaches into their overall strategies.
+
+However, higher average donation amounts do not necessarily mean that one appeal type will generate more total fundraising revenue. The number of donations, costs associated with each fundraising approach, and other factors should also be considered when making fundraising decisions. Overall, the findings provide nonprofit organizations with additional information that may help them make better-informed decisions and develop strategies to maximize individual contributions.
+
+## Conclusion
+
+This study examined the relationship between fundraising appeal types and individual donation amounts. The results showed that average donation amounts differed significantly across the 12 fundraising appeal types. The analysis also found that Personal/Direct Appeals had a higher average individual donation amount than Broader Outreach Appeals.
+
+These findings support the hypotheses that donation amounts vary across fundraising appeal types and that Personal/Direct Appeals generate higher average individual donations than Broader Outreach Appeals. The results demonstrate the importance of considering appeal type when developing nonprofit fundraising strategies.
+
+Overall, this study provides insight into how fundraising appeal types are associated with individual donation amounts. Understanding these differences can help nonprofit organizations make informed decisions about their fundraising strategies and identify opportunities to maximize individual contributions.
+
+## References
+
+Chapman, C. M., Casey, J., Thottam, A. K., & France, C. (2024). Interpersonal fundraising methods are associated with lower donation value over time. *Nonprofit and Voluntary Sector Quarterly, 53*(6), 1564–1582. https://doi.org/10.1177/08997640241248029
+
+Sisco, M. R., & Weber, E. U. (2019). Examining charitable giving in real-world online donations. *Nature Communications, 10*, Article 3968. https://doi.org/10.1038/s41467-019-11852-z
+
+Stancliff, G. (n.d.). *Mock nonprofit fundraising data* [Data set]. Kaggle. https://www.kaggle.com/datasets/grantstancliff/mock-nonprofit-fundraising-data
